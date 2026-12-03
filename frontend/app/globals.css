@@ -1,0 +1,36 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+.fc {
+  --fc-border-color: #e2e8f0;
+  --fc-today-bg-color: #eef2ff55;
+  --fc-now-indicator-color: #ef4444;
+  font-size: 0.875rem;
+}
+
+.fc .fc-timegrid-slot {
+  height: 2.25rem;
+}
+
+.fc .fc-col-header-cell-cushion {
+  padding: 0.5rem 0.25rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.fc .fc-timegrid-axis-cushion {
+  font-size: 0.75rem;
+  color: #64748b;
+}
+
+.fc .fc-event {
+  border-radius: 0.5rem;
+  border-width: 1px;
+  border-left-width: 4px;
+  cursor: pointer;
+}
