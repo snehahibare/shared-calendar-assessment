@@ -3,7 +3,8 @@
 ## 1. Backend on Railway (Always-Warm, HTTPS)
 
 1. Create a new Railway project from this GitHub repository and set the service **Root Directory** to `backend`.
-2. Railway uses `backend/Dockerfile` (`python:3.12-slim`), `backend/Procfile`, and `backend/railway.json` (which sets `healthcheckPath` to `/health`).
+2. Railway uses `backend/Dockerfile` (`python:3.12-slim`) and `backend/railway.json` (which sets `healthcheckPath` to `/health`).
+   - `backend/Dockerfile` exposes port `8000` and runs a single start command binding to `0.0.0.0` on `${PORT:-8000}`. Set the Railway public domain target port to `8000` (or match your `PORT` environment variable if explicitly set).
 3. **Keep the service always warm**: in Railway Service **Settings → Deploy**, ensure **Serverless / App Sleeping** is **disabled** (`numReplicas = 1`).
    - On startup, FastAPI `lifespan` runs a warm check (`ensure_indexes()` + `warm_credentials()`) that pings MongoDB and refreshes the cached Google OAuth2 token once.
    - `db.py` caches a single `MongoClient` (`@lru_cache`) so connections are pooled and reused across requests.

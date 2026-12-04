@@ -150,7 +150,7 @@ def _check_and_handle_conflicts(
 
 
 @router.get("/health")
-def health() -> dict[str, str]:
+async def health() -> dict[str, str]:
     """Liveness check endpoint."""
     return {"status": "ok"}
 
