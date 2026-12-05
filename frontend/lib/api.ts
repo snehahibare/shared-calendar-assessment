@@ -82,7 +82,7 @@ export class ConflictError extends ApiError {
 }
 
 function getApiBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
+  return (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").trim().replace(/\/+$/, "");
 }
 
 async function apiRequest<T>(

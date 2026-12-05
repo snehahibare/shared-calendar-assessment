@@ -47,8 +47,12 @@ export function EventModal({
   onUnauthorized,
   onErrorToast,
 }: EventModalProps) {
-  const browserTz = useMemo(() => getBrowserTimeZone(), []);
+  const [browserTz, setBrowserTz] = useState<string>("UTC");
   const tzOptions = useMemo(() => buildTimeZoneOptions(browserTz), [browserTz]);
+
+  useEffect(() => {
+    setBrowserTz(getBrowserTimeZone());
+  }, []);
 
   const isEdit = mode.kind === "edit";
   const existingEvent = isEdit ? mode.event : null;

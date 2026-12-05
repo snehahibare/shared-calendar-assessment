@@ -6,8 +6,9 @@ import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin from "@fullcalendar/interaction";
 import timeGridPlugin from "@fullcalendar/timegrid";
 import type { DatesSetArg, DateSelectArg, EventClickArg, EventContentArg, EventInput } from "@fullcalendar/core";
-import { signIn } from "next-auth/react";
+import { signIn, useSession } from "next-auth/react";
 
+import { CalendarSkeleton } from "@/components/CalendarSkeleton";
 import { EventModal, EventModalMode } from "@/components/EventModal";
 import { Header } from "@/components/Header";
 import { ApiError, CalendarEvent, UnauthorizedError, fetchEvents } from "@/lib/api";
@@ -39,6 +40,27 @@ interface HoveredEventInfo {
 
 const POLL_INTERVAL_MS = 4000;
 
+function getCurrentWeekWallRange(timeZone: string): { start: Date; end: Date } {
+  const nowWall = toWallDateInZone(new Date().toISOString(), timeZone);
+  const start = new Date(
+    nowWall.getFullYear(),
+    nowWall.getMonth(),
+    nowWall.getDate() - nowWall.getDay(),
+  );
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
+  return { start, end };
+}
+
+function formatSyncTimeInZone(date: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(date);
+}
+
 export function CalendarDashboard({
   idToken,
   userName,
@@ -48,7 +70,10 @@ export function CalendarDashboard({
   sessionError,
 }: CalendarDashboardProps) {
   const calendarRef = useRef<FullCalendar | null>(null);
-  const browserTz = useMemo(() => getBrowserTimeZone(), []);
+  const { data: clientSession } = useSession();
+
+  const [mounted, setMounted] = useState<boolean>(false);
+  const [browserTz, setBrowserTz] = useState<string>("UTC");
   const tzOptions = useMemo(() => buildTimeZoneOptions(browserTz), [browserTz]);
 
   const [selectedTz, setSelectedTz] = useState<string>("Asia/Kolkata");
@@ -56,15 +81,37 @@ export function CalendarDashboard({
   const [rangeTitle, setRangeTitle] = useState<string>("");
   const [visibleWallRange, setVisibleWallRange] = useState<{ start: Date; end: Date } | null>(null);
 
+  const effectiveSessionError = clientSession?.error ?? sessionError;
+  const activeIdToken =
+    effectiveSessionError === "RefreshTokenError"
+      ? ""
+      : clientSession === null
+        ? ""
+        : (clientSession?.idToken ?? idToken);
+
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [initialLoading, setInitialLoading] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
-  const [authRequired, setAuthRequired] = useState<boolean>(sessionError === "RefreshTokenError");
+  const [authRequired, setAuthRequired] = useState<boolean>(
+    effectiveSessionError === "RefreshTokenError" || !activeIdToken,
+  );
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [toastError, setToastError] = useState<string | null>(null);
 
   const [modalMode, setModalMode] = useState<EventModalMode | null>(null);
   const [hoveredInfo, setHoveredInfo] = useState<HoveredEventInfo | null>(null);
+
+  useEffect(() => {
+    setBrowserTz(getBrowserTimeZone());
+    setMounted(true);
+  }, []);
+
+  // Fallback range in case FullCalendar's datesSet did not fire on mount
+  useEffect(() => {
+    if (!mounted) return;
+    setVisibleWallRange((prev) => prev ?? getCurrentWeekWallRange(selectedTz));
+  }, [mounted, selectedTz]);
 
   const visibleRangeIso = useMemo(() => {
     if (!visibleWallRange) return null;
@@ -85,44 +132,62 @@ export function CalendarDashboard({
   }, [toastError]);
 
   const loadEvents = useCallback(
-    async (background = false) => {
-      if (!visibleRangeIso || authRequired) return;
-      if (!background) {
-        setIsSyncing(true);
-      } else {
-        setIsSyncing(true);
+    async (_background = false) => {
+      if (!mounted || !visibleRangeIso) return;
+      if (!activeIdToken || effectiveSessionError === "RefreshTokenError") {
+        setAuthRequired(true);
+        setFetchError("Missing or expired Google ID token. Please sign in again.");
+        setInitialLoading(false);
+        setIsSyncing(false);
+        return;
       }
 
+      setIsSyncing(true);
+
       try {
-        const fetched = await fetchEvents(idToken, visibleRangeIso);
+        const fetched = await fetchEvents(activeIdToken, visibleRangeIso);
         setEvents(fetched);
+        setFetchError(null);
+        setAuthRequired(false);
         setLastSyncedAt(new Date());
       } catch (err) {
         if (err instanceof UnauthorizedError) {
           setAuthRequired(true);
+          setFetchError(err.message);
           return;
         }
         const message =
           err instanceof ApiError
             ? `Sync error (${err.status}): ${err.message}`
             : "Could not reach backend calendar API.";
+        setFetchError(message);
         showToast(message);
       } finally {
         setInitialLoading(false);
         setIsSyncing(false);
       }
     },
-    [visibleRangeIso, authRequired, idToken, showToast],
+    [mounted, visibleRangeIso, activeIdToken, effectiveSessionError, showToast],
   );
 
-  // Fetch immediately whenever visible range or timezone changes
+  // Fetch immediately as soon as mounted, session idToken, and visible range are ready
   useEffect(() => {
+    if (!mounted) return;
+    if (!activeIdToken || effectiveSessionError === "RefreshTokenError") {
+      setAuthRequired(true);
+      setFetchError("Missing or expired Google ID token. Please sign in again.");
+      setInitialLoading(false);
+      setIsSyncing(false);
+      return;
+    }
+    setAuthRequired(false);
+    if (!visibleRangeIso) return;
     void loadEvents(false);
-  }, [loadEvents]);
+  }, [mounted, activeIdToken, effectiveSessionError, visibleRangeIso, loadEvents]);
 
   // Live sync every 4 seconds, pausing when tab is hidden
   useEffect(() => {
-    if (!visibleRangeIso || authRequired) return;
+    if (!mounted || !visibleRangeIso || authRequired || !activeIdToken) return;
 
     const tick = () => {
       if (document.visibilityState === "visible") {
@@ -142,7 +207,7 @@ export function CalendarDashboard({
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [visibleRangeIso, authRequired, loadEvents]);
+  }, [mounted, visibleRangeIso, authRequired, activeIdToken, loadEvents]);
 
   const calendarEvents: EventInput[] = useMemo(() => {
     return events.map((ev) => {
@@ -163,10 +228,19 @@ export function CalendarDashboard({
     });
   }, [events, allowedEmails, selectedTz]);
 
-  const handleDatesSet = (arg: DatesSetArg) => {
+  const handleDatesSet = useCallback((arg: DatesSetArg) => {
     setRangeTitle(arg.view.title);
-    setVisibleWallRange({ start: arg.start, end: arg.end });
-  };
+    setVisibleWallRange((prev) => {
+      if (
+        prev &&
+        prev.start.getTime() === arg.start.getTime() &&
+        prev.end.getTime() === arg.end.getTime()
+      ) {
+        return prev;
+      }
+      return { start: arg.start, end: arg.end };
+    });
+  }, []);
 
   const handleSelectSlot = (arg: DateSelectArg) => {
     const startLocal = formatLocalDateObjToInput(arg.start);
@@ -239,6 +313,28 @@ export function CalendarDashboard({
       </div>
     );
   };
+
+  if (!mounted) {
+    return <CalendarSkeleton />;
+  }
+
+  const syncDotClass = authRequired
+    ? "bg-amber-500"
+    : fetchError
+      ? "bg-red-500"
+      : isSyncing
+        ? "animate-ping bg-indigo-500"
+        : "bg-emerald-500";
+
+  const syncStatusText = authRequired
+    ? "Sign in required"
+    : fetchError
+      ? "Sync failed"
+      : lastSyncedAt
+        ? `Synced ${formatSyncTimeInZone(lastSyncedAt, selectedTz)}`
+        : isSyncing
+          ? "Syncing..."
+          : "Ready";
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -341,24 +437,14 @@ export function CalendarDashboard({
 
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <span
-                className={`inline-block h-2 w-2 rounded-full ${
-                  isSyncing ? "animate-ping bg-indigo-500" : "bg-emerald-500"
-                }`}
-                title={isSyncing ? "Syncing..." : "Live sync active"}
+                className={`inline-block h-2 w-2 rounded-full ${syncDotClass}`}
+                title={syncStatusText}
               />
-              <span className="hidden sm:inline">
-                {lastSyncedAt
-                  ? `Synced ${lastSyncedAt.toLocaleTimeString([], {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                      second: "2-digit",
-                    })}`
-                  : "Syncing..."}
-              </span>
+              <span className="hidden sm:inline">{syncStatusText}</span>
               <button
                 type="button"
                 onClick={() => void loadEvents(false)}
-                disabled={isSyncing}
+                disabled={isSyncing || authRequired}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 {isSyncing ? "Syncing..." : "Refresh"}
@@ -376,65 +462,83 @@ export function CalendarDashboard({
         </div>
 
         <div className="relative rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-          {initialLoading ? (
-            <div className="space-y-3 p-4" aria-label="Loading calendar">
-              <div className="h-8 w-1/3 animate-pulse rounded-md bg-slate-200" />
+          {fetchError && !authRequired && (
+            <div
+              role="alert"
+              className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800"
+            >
+              <span>{fetchError}</span>
+              <button
+                type="button"
+                onClick={() => void loadEvents(false)}
+                disabled={isSyncing}
+                className="rounded-md bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {initialLoading && !fetchError && !authRequired && (
+            <div
+              aria-label="Loading calendar"
+              className="mb-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3"
+            >
+              <div className="h-4 w-40 animate-pulse rounded bg-slate-200" />
               <div className="grid grid-cols-7 gap-2">
                 {Array.from({ length: 7 }).map((_, i) => (
-                  <div key={i} className="h-96 animate-pulse rounded-lg bg-slate-100" />
+                  <div key={i} className="h-10 animate-pulse rounded bg-slate-200/70" />
                 ))}
               </div>
             </div>
-          ) : (
-            <>
-              {events.length === 0 && (
-                <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
-                  No events scheduled in this range. Click any time slot or{" "}
-                  <button
-                    type="button"
-                    onClick={handleOpenNewEventModal}
-                    className="font-semibold text-indigo-600 hover:underline"
-                  >
-                    New event
-                  </button>{" "}
-                  to book one.
-                </div>
-              )}
-
-              <FullCalendar
-                ref={calendarRef}
-                plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
-                initialView="timeGridWeek"
-                headerToolbar={false}
-                height="auto"
-                allDaySlot={false}
-                slotMinTime="07:00:00"
-                slotMaxTime="22:00:00"
-                slotDuration="00:30:00"
-                snapDuration="00:15:00"
-                selectable={true}
-                selectMirror={true}
-                nowIndicator={true}
-                now={() => toWallDateInZone(new Date().toISOString(), selectedTz)}
-                events={calendarEvents}
-                datesSet={handleDatesSet}
-                select={handleSelectSlot}
-                eventClick={handleEventClick}
-                eventContent={renderEventContent}
-                eventMouseEnter={(info) => {
-                  const rawEvent = info.event.extendedProps.rawEvent as CalendarEvent | undefined;
-                  if (!rawEvent) return;
-                  const rect = info.el.getBoundingClientRect();
-                  setHoveredInfo({
-                    event: rawEvent,
-                    x: rect.left + rect.width / 2,
-                    y: rect.top,
-                  });
-                }}
-                eventMouseLeave={() => setHoveredInfo(null)}
-              />
-            </>
           )}
+
+          {!initialLoading && !fetchError && !authRequired && events.length === 0 && (
+            <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
+              No events scheduled in this range. Click any time slot or{" "}
+              <button
+                type="button"
+                onClick={handleOpenNewEventModal}
+                className="font-semibold text-indigo-600 hover:underline"
+              >
+                New event
+              </button>{" "}
+              to book one.
+            </div>
+          )}
+
+          <FullCalendar
+            ref={calendarRef}
+            plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
+            initialView="timeGridWeek"
+            headerToolbar={false}
+            height="auto"
+            allDaySlot={false}
+            slotMinTime="07:00:00"
+            slotMaxTime="22:00:00"
+            slotDuration="00:30:00"
+            snapDuration="00:15:00"
+            selectable={true}
+            selectMirror={true}
+            nowIndicator={true}
+            now={() => toWallDateInZone(new Date().toISOString(), selectedTz)}
+            events={calendarEvents}
+            datesSet={handleDatesSet}
+            select={handleSelectSlot}
+            eventClick={handleEventClick}
+            eventContent={renderEventContent}
+            eventMouseEnter={(info) => {
+              const rawEvent = info.event.extendedProps.rawEvent as CalendarEvent | undefined;
+              if (!rawEvent) return;
+              const rect = info.el.getBoundingClientRect();
+              setHoveredInfo({
+                event: rawEvent,
+                x: rect.left + rect.width / 2,
+                y: rect.top,
+              });
+            }}
+            eventMouseLeave={() => setHoveredInfo(null)}
+          />
         </div>
       </main>
 
@@ -442,7 +546,13 @@ export function CalendarDashboard({
         <div
           role="tooltip"
           style={{
-            left: Math.max(16, Math.min(hoveredInfo.x, window.innerWidth - 280)),
+            left: Math.max(
+              16,
+              Math.min(
+                hoveredInfo.x,
+                (typeof window !== "undefined" ? window.innerWidth : 1024) - 280,
+              ),
+            ),
             top: Math.max(16, hoveredInfo.y - 8),
           }}
           className="pointer-events-none fixed z-40 w-64 -translate-x-1/2 -translate-y-full rounded-xl border border-slate-200 bg-slate-900 p-3 text-xs text-white shadow-lg"
@@ -461,7 +571,7 @@ export function CalendarDashboard({
       {modalMode && (
         <EventModal
           mode={modalMode}
-          idToken={idToken}
+          idToken={activeIdToken}
           currentUserEmail={userEmail}
           defaultTimeZone={selectedTz}
           onClose={() => setModalMode(null)}
