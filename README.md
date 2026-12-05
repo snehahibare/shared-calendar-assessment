@@ -6,6 +6,12 @@ A two-user shared Google Calendar platform combining:
 
 > **Design Note:** The frontend intentionally has **no AI chatbot, chat widget, or natural-language prompt box**. It is a clean manual scheduling UI; voice/AI scheduling lives in `claude.ai` via the backend `/mcp` connector.
 
+## Live Deployment
+
+- **Web UI (Vercel):** https://shared-calendar-assessment.vercel.app
+- **Backend API & MCP Server (Railway):** https://shared-calendar-assessment-production-7ab24d48.up.railway.app
+- **Backend Health Check:** https://shared-calendar-assessment-production-7ab24d48.up.railway.app/health
+
 ## Architecture
 
 ```mermaid
@@ -111,11 +117,12 @@ See [docs/DEPLOY.md](docs/DEPLOY.md) for step-by-step Railway (always-warm Docke
 
 1. In **claude.ai**, go to **Settings → Connectors → Add custom connector**.
 2. Enter the remote MCP URL for your user:
-   `https://<backend>/mcp?key=<TOKEN>`
+   `https://shared-calendar-assessment-production-7ab24d48.up.railway.app/mcp?key=<TOKEN>`
    (`TOKEN` = `MCP_TOKEN_USER_A` for User A, `MCP_TOKEN_USER_B` for User B).
 3. Save and enable the connector to invoke `list_events`, `create_event`, `update_event`, `delete_event`, and `check_availability` from Claude.
 
 ## Reviewer Demo Access
 
-- Sign in at the deployed Vercel URL using **Continue with Google** with one of the configured OAuth test accounts (`connectwithsne@gmail.com` or `snehibare@gmail.com`) listed in **Google Cloud Console → OAuth consent screen → Test users**.
+- Sign in at https://shared-calendar-assessment.vercel.app using **Continue with Google** with one of the configured OAuth test accounts (`connectwithsne@gmail.com` or `snehibare@gmail.com`) listed in **Google Cloud Console → OAuth consent screen → Test users**.
 - Passwords and secret tokens are never shared in the repository; reviewers testing with their own Google workspace can fork, add their own OAuth test user email to `ALLOWED_EMAILS`, and configure `backend/.env` and `frontend/.env.local`.
+- **TODO (Author Notes):** Add any final reviewer notes or recording link here.
